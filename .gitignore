@@ -1,0 +1,11 @@
+# Your private data (never commit)
+.env
+profile.json
+sent_log.csv
+recruiters.csv
+assets/*
+!assets/.gitkeep
+templates/
+
+__pycache__/
+*.pyc

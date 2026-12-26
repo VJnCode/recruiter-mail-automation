@@ -1,0 +1,8 @@
+Subject: Re: {original_subject}
+
+Hi {first_name},
+
+Following up on my note about the {role} role at {company}. I'm still very interested and would be glad to share anything else that helps.
+
+Thanks for your time,
+{signature}

@@ -1,0 +1,13 @@
+Subject: {role} at {company} – {headline}
+
+Hi {first_name},
+
+I'm {name}, {about}. I came across the {role} opening at {company}{job_ref} and would love to be considered.
+
+A few highlights:
+{highlights}
+{custom_line}
+My resume is attached. Would you be open to a short call this week?
+
+Best regards,
+{signature}
