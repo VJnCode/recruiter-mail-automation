@@ -1,6 +1,6 @@
 """
-Recruiter Mailer — a full-screen terminal app.
-Run:  python app.py      (or double-click "Send Recruiter Mail.bat")
+Recruiter Mailer: a full-screen terminal app.
+Run:  recruiter-mailer
 """
 
 import csv
@@ -21,8 +21,8 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import (Button, DataTable, Footer, Header, Input, Label, ProgressBar, Select,
                              Static, TabbedContent, TabPane, TextArea)
 
-import config
-import send_mails as sm
+from . import __version__, config
+from . import send_mails as sm
 
 FIELDS = ["name", "email", "company", "role", "track", "job_link", "custom_line", "status"]
 
@@ -135,9 +135,11 @@ class SetupScreen(Screen[bool]):
         yield Header()
         with VerticalScroll(id="setup"):
             yield Static("[b]Welcome! Let's set things up.[/b]  Everything here stays on this computer "
-                         "(profile.json and .env), and none of it is committed to git." if self.first_run
+                         "and is never uploaded anywhere except the emails you send." if self.first_run
                          else "[b]Settings[/b]  Changes are saved to profile.json and .env on this computer.",
                          id="setup-intro")
+            yield Static(f"Your files (profile, templates, history) live in: [b]{config.DATA_DIR}[/b]",
+                         classes="hint")
             yield Static("── 1. Your resume ──", classes="section")
             yield Label("Resume PDF: full path, e.g. C:\\Users\\you\\Downloads\\resume.pdf "
                         "(tip: drag the file into this window) *")
@@ -188,7 +190,7 @@ class SetupScreen(Screen[bool]):
             self.notify("Resume file not found. Paste the full path to a .pdf file.", severity="error")
             return
         try:
-            import resume_parser
+            from . import resume_parser
             found = resume_parser.parse_resume(str(src))
         except Exception as err:
             self.notify(f"Couldn't read that PDF ({err}). You can fill the boxes in by hand.",
@@ -962,7 +964,21 @@ class MailerApp(App):
         self.exit()
 
 
-if __name__ == "__main__":
+def main() -> None:
+    import argparse
+    ap = argparse.ArgumentParser(prog="recruiter-mailer",
+                                 description="Send personalised emails to recruiters from your terminal.")
+    ap.add_argument("--version", action="version", version=f"recruiter-mailer {__version__}")
+    ap.add_argument("--data-dir", action="store_true",
+                    help="print the folder where your profile, templates and logs are stored")
+    args = ap.parse_args()
+    if args.data_dir:
+        print(config.DATA_DIR)
+        return
     sm.load_env()
     sm.ensure_templates()
     MailerApp().run()
+
+
+if __name__ == "__main__":
+    main()

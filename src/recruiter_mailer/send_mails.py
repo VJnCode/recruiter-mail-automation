@@ -2,11 +2,11 @@
 Recruiter outreach automation.
 
 Usage:
-  python send_mails.py                 # DRY RUN: preview who gets what, sends nothing
-  python send_mails.py --send          # actually send first-touch emails
-  python send_mails.py --followups     # preview follow-ups that are due
-  python send_mails.py --followups --send
-  python send_mails.py --test you@gmail.com   # send one sample email to yourself
+  recruiter-mailer-cli                 # DRY RUN: preview who gets what, sends nothing
+  recruiter-mailer-cli --send          # actually send first-touch emails
+  recruiter-mailer-cli --followups     # preview follow-ups that are due
+  recruiter-mailer-cli --followups --send
+  recruiter-mailer-cli --test you@gmail.com   # send one sample email to yourself
 
 State is kept in sent_log.csv, so nobody gets the same email twice.
 Mark a row's `status` as `replied` (or `skip`) in recruiters.csv to stop all mail to it.
@@ -26,13 +26,13 @@ from email.message import EmailMessage
 from email.utils import make_msgid, formatdate
 from pathlib import Path
 
-import config
+from . import config
 
-ROOT = Path(__file__).resolve().parent
+ROOT = config.DATA_DIR
 RECRUITERS = ROOT / "recruiters.csv"
 LOG = ROOT / "sent_log.csv"
 TEMPLATES = ROOT / "templates"
-EXAMPLE_TEMPLATES = ROOT / "templates_example"
+EXAMPLE_TEMPLATES = config.PKG_DIR / "templates_example"
 ENV_FILE = ROOT / ".env"
 LOG_FIELDS = ["email", "company", "role", "kind", "subject", "message_id", "sent_at"]
 STOP_STATUSES = {"replied", "skip", "rejected", "hired", "bounced", "failed"}
@@ -306,7 +306,7 @@ def main():
     load_env()
     ensure_templates()
     if not config.profile_complete() or not env_complete():
-        sys.exit("First-time setup needed: run  python app.py  and fill in the setup screen.")
+        sys.exit("First-time setup needed: run  recruiter-mailer  and fill in the setup screen.")
     if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
         sys.stdout.reconfigure(encoding="utf-8")
 

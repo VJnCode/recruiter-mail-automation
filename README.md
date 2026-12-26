@@ -2,21 +2,27 @@
 
 A terminal app that sends personalised cold emails to recruiters from your Gmail, one at a time or hundreds in a queue, with your resume attached. It sends one threaded follow-up to anyone who doesn't reply.
 
-## Quick start
+## Install
+Needs Python 3.10+.
+
 ```bash
-git clone https://github.com/VJnCode/recruiter-mail-automation.git
-cd recruiter-mail-automation
-pip install -r requirements.txt
-python app.py
+pip install git+https://github.com/VJnCode/recruiter-mail-automation.git
 ```
-On Windows you can also just double-click **`Send Recruiter Mail.bat`**.
+
+Then start it from any terminal:
+
+```bash
+recruiter-mailer
+```
+
+Upgrade later with `pip install --upgrade git+https://github.com/VJnCode/recruiter-mail-automation.git`.
 
 ### First run
 The app opens a **setup screen**:
 1. Paste the path to your **resume PDF** and press **Read resume**. It fills in your name, contact details, links, headline, "about you" and highlights, and detects whether you're a **fresher** or **experienced**. This all happens offline. Check the boxes and edit anything.
 2. Enter your **Gmail address** and a Gmail **App Password**. This is a 16-character password, not your normal one: Google Account → Security → 2-Step Verification (turn on) → App passwords.
 
-It tests the Gmail login before saving. Everything is stored **only on your computer** (`profile.json`, `.env`, `assets/`), and all of these are git-ignored. Press **Ctrl+E** at any time to change them.
+It tests the Gmail login before saving. Everything is stored **only on your computer**, in your data folder (run `recruiter-mailer --data-dir` to see where). That's `%LOCALAPPDATA%\recruiter-mailer` on Windows, `~/Library/Application Support/recruiter-mailer` on macOS, and `~/.local/share/recruiter-mailer` on Linux. Set the `RECRUITER_MAILER_HOME` environment variable to use a different folder. Press **Ctrl+E** at any time to change your details. The Gmail login is saved as a `.env` file in that folder ([.env.example](.env.example) shows its format).
 
 ## Using the app
 - **Bulk** tab: build a queue of recruiters, then send them all.
@@ -37,18 +43,26 @@ Freshers get the `fresher` template, which leads with projects, internships and 
 A free Gmail account can send about **500 emails a day**. Go over that and Google blocks sending for about 24 hours. Mass cold email can also push your messages into spam. The app defaults to **100 a day** and never goes above **450**. A few personalised emails a day get far more replies than hundreds of identical ones.
 
 ## Templates
-On first run, `templates_example/` is copied to `templates/` (yours to edit, not committed). Each `.txt` file there shows up in the Template dropdown, so you can add `backend.txt`, `ai.txt` and so on to pitch different projects for different roles. See [templates_example/README.md](templates_example/README.md) for the placeholders.
+On first run, the example templates are copied to the `templates/` folder inside your data folder, where you can edit them. Each `.txt` file there shows up in the Template dropdown, so you can add `backend.txt`, `ai.txt` and so on to pitch different projects for different roles. See [the template guide](src/recruiter_mailer/templates_example/README.md) for the placeholders.
 
 ## Command line (optional)
-Put recruiters in `recruiters.csv` (format: [recruiters.example.csv](recruiters.example.csv)), then:
+Put recruiters in `recruiters.csv` in your data folder (format: [recruiters.example.csv](recruiters.example.csv)), then:
 ```bash
-python send_mails.py                    # preview only
-python send_mails.py --send             # send first emails
-python send_mails.py --followups --send # send due follow-ups
-python send_mails.py --test me@gmail.com
+recruiter-mailer-cli                    # preview only
+recruiter-mailer-cli --send             # send first emails
+recruiter-mailer-cli --followups --send # send due follow-ups
+recruiter-mailer-cli --test me@gmail.com
+```
+
+## Development
+```bash
+git clone https://github.com/VJnCode/recruiter-mail-automation.git
+cd recruiter-mail-automation
+pip install -e .
+recruiter-mailer
 ```
 
 ## Safety
 - Daily limit (default 100, max 450) and a random pause between emails (default 20–45 s), both adjustable in the Bulk tab
 - `sent_log.csv` records every email, so nobody is emailed twice by accident
-- Your password, profile, resume, recruiter list and send log are all in `.gitignore`
+- Your password, profile, resume, recruiter list and send log stay in your data folder, outside the code

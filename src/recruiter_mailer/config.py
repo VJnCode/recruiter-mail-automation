@@ -5,9 +5,16 @@ Your Gmail login lives in .env (also created by the setup screen, never committe
 """
 
 import json
+import os
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+from platformdirs import user_data_dir
+
+PKG_DIR = Path(__file__).resolve().parent
+# All personal data (profile, .env, resume, templates, logs) lives here, never inside the package.
+DATA_DIR = Path(os.environ.get("RECRUITER_MAILER_HOME") or user_data_dir("recruiter-mailer", appauthor=False))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+ROOT = DATA_DIR
 PROFILE_FILE = ROOT / "profile.json"
 
 PROFILE_FIELDS = [

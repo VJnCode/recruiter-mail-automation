@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "recruiter-mailer"
+version = "0.1.0"
+description = "Terminal app to send personalised emails (with your resume) to recruiters from Gmail, in bulk or one by one, with follow-ups."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "VJnCode" }]
+keywords = ["job search", "recruiter", "email", "gmail", "cold email", "resume", "tui", "terminal"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Environment :: Console",
+    "Topic :: Communications :: Email",
+]
+dependencies = [
+    "textual>=0.80",
+    "pypdf>=4.0",
+    "platformdirs>=3.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/VJnCode/recruiter-mail-automation"
+Issues = "https://github.com/VJnCode/recruiter-mail-automation/issues"
+
+[project.scripts]
+recruiter-mailer = "recruiter_mailer.app:main"
+recruiter-mailer-cli = "recruiter_mailer.send_mails:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/recruiter_mailer"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/recruiter_mailer", "README.md", "LICENSE", "pyproject.toml"]
