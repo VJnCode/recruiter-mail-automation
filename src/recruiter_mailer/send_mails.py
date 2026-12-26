@@ -2,11 +2,11 @@
 Recruiter outreach automation.
 
 Usage:
-  recruiter-mailer-cli                 # DRY RUN: preview who gets what, sends nothing
-  recruiter-mailer-cli --send          # actually send first-touch emails
-  recruiter-mailer-cli --followups     # preview follow-ups that are due
-  recruiter-mailer-cli --followups --send
-  recruiter-mailer-cli --test you@gmail.com   # send one sample email to yourself
+  rmail-cli                 # DRY RUN: preview who gets what, sends nothing
+  rmail-cli --send          # actually send first-touch emails
+  rmail-cli --followups     # preview follow-ups that are due
+  rmail-cli --followups --send
+  rmail-cli --test you@gmail.com   # send one sample email to yourself
 
 State is kept in sent_log.csv, so nobody gets the same email twice.
 Mark a row's `status` as `replied` (or `skip`) in recruiters.csv to stop all mail to it.
@@ -306,7 +306,7 @@ def main():
     load_env()
     ensure_templates()
     if not config.profile_complete() or not env_complete():
-        sys.exit("First-time setup needed: run  recruiter-mailer  and fill in the setup screen.")
+        sys.exit("First-time setup needed: run  rmail  and fill in the setup screen.")
     if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
         sys.stdout.reconfigure(encoding="utf-8")
 

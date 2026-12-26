@@ -1,6 +1,6 @@
 """
 Recruiter Mailer: a full-screen terminal app.
-Run:  recruiter-mailer
+Run:  rmail   (or recruiter-mailer)
 """
 
 import csv
@@ -968,7 +968,7 @@ def main() -> None:
     import argparse
     ap = argparse.ArgumentParser(prog="recruiter-mailer",
                                  description="Send personalised emails to recruiters from your terminal.")
-    ap.add_argument("--version", action="version", version=f"recruiter-mailer {__version__}")
+    ap.add_argument("--version", action="version", version=f"rmail (recruiter-mailer) {__version__}")
     ap.add_argument("--data-dir", action="store_true",
                     help="print the folder where your profile, templates and logs are stored")
     args = ap.parse_args()

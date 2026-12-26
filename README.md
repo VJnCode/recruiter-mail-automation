@@ -11,10 +11,10 @@ pip install recruiter-mailer
 
 To get the latest unreleased code instead: `pip install git+https://github.com/VJnCode/recruiter-mail-automation.git`
 
-Then start it from any terminal:
+Then start it from any terminal by typing `rmail` (the longer `recruiter-mailer` also works):
 
 ```bash
-recruiter-mailer
+rmail
 ```
 
 Upgrade later with `pip install --upgrade git+https://github.com/VJnCode/recruiter-mail-automation.git`.
@@ -24,7 +24,7 @@ The app opens a **setup screen**:
 1. Paste the path to your **resume PDF** and press **Read resume**. It fills in your name, contact details, links, headline, "about you" and highlights, and detects whether you're a **fresher** or **experienced**. This all happens offline. Check the boxes and edit anything.
 2. Enter your **Gmail address** and a Gmail **App Password**. This is a 16-character password, not your normal one: Google Account → Security → 2-Step Verification (turn on) → App passwords.
 
-It tests the Gmail login before saving. Everything is stored **only on your computer**, in your data folder (run `recruiter-mailer --data-dir` to see where). That's `%LOCALAPPDATA%\recruiter-mailer` on Windows, `~/Library/Application Support/recruiter-mailer` on macOS, and `~/.local/share/recruiter-mailer` on Linux. Set the `RECRUITER_MAILER_HOME` environment variable to use a different folder. Press **Ctrl+E** at any time to change your details. The Gmail login is saved as a `.env` file in that folder ([.env.example](.env.example) shows its format).
+It tests the Gmail login before saving. Everything is stored **only on your computer**, in your data folder (run `rmail --data-dir` to see where). That's `%LOCALAPPDATA%\recruiter-mailer` on Windows, `~/Library/Application Support/recruiter-mailer` on macOS, and `~/.local/share/recruiter-mailer` on Linux. Set the `RECRUITER_MAILER_HOME` environment variable to use a different folder. Press **Ctrl+E** at any time to change your details. The Gmail login is saved as a `.env` file in that folder ([.env.example](.env.example) shows its format).
 
 ## Using the app
 - **Bulk** tab: build a queue of recruiters, then send them all.
@@ -50,10 +50,10 @@ On first run, the example templates are copied to the `templates/` folder inside
 ## Command line (optional)
 Put recruiters in `recruiters.csv` in your data folder (format: [recruiters.example.csv](recruiters.example.csv)), then:
 ```bash
-recruiter-mailer-cli                    # preview only
-recruiter-mailer-cli --send             # send first emails
-recruiter-mailer-cli --followups --send # send due follow-ups
-recruiter-mailer-cli --test me@gmail.com
+rmail-cli                    # preview only
+rmail-cli --send             # send first emails
+rmail-cli --followups --send # send due follow-ups
+rmail-cli --test me@gmail.com
 ```
 
 ## Development
@@ -61,7 +61,7 @@ recruiter-mailer-cli --test me@gmail.com
 git clone https://github.com/VJnCode/recruiter-mail-automation.git
 cd recruiter-mail-automation
 pip install -e .
-recruiter-mailer
+rmail
 ```
 
 ## Safety
