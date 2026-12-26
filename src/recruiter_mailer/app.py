@@ -21,7 +21,7 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import (Button, DataTable, Footer, Header, Input, Label, ProgressBar, Select,
                              Static, TabbedContent, TabPane, TextArea)
 
-from . import __version__, config
+from . import __version__, config, template_gen
 from . import send_mails as sm
 
 FIELDS = ["name", "email", "company", "role", "track", "job_link", "custom_line", "status"]
@@ -121,6 +121,135 @@ class Confirm(ModalScreen[bool]):
         self.dismiss(False)
 
 
+def resume_data() -> dict:
+    """The profile, plus every resume line and skill (read from the resume once and remembered)."""
+    p = config.PROFILE
+    if not p.get("resume_items") and config.RESUME_PATH and (config.ROOT / config.RESUME_PATH).exists():
+        try:
+            from . import resume_parser
+            found = resume_parser.parse_resume(str(config.ROOT / config.RESUME_PATH))
+            config.save_profile_merge({"resume_items": found.get("resume_items", []),
+                                       "skills": found.get("skills", [])})
+        except Exception:
+            pass
+    return config.PROFILE
+
+
+class TemplateScreen(ModalScreen[str]):
+    """Make a template from your resume for any kind of role, or edit an existing one."""
+
+    BINDINGS = [Binding("escape", "close", "Close"), Binding("ctrl+s", "save", "Save template", priority=True)]
+    CUSTOM = "gen:custom"
+
+    def compose(self) -> ComposeResult:
+        p = resume_data()
+        fits = template_gen.detect_roles(p)
+        opts = [(f"New: {template_gen.ROLES[r][0]}" + ("  ✓ fits your resume" if r in fits else ""), f"gen:{r}")
+                for r in template_gen.ROLES]
+        opts.append(("New: another role (type it below)…", self.CUSTOM))
+        opts += [(f"Edit: {template_gen.label(t)}", f"edit:{t}") for t in tracks()]
+        opts.append(("Edit: follow-up email", "edit:followup"))
+        with Vertical(id="tpl-box") as box:
+            box.border_title = "Templates"
+            yield Static("Pick a role type: the app writes a template from [b]your resume[/b], choosing the "
+                         "lines that fit that role best. Edit the text freely, then save.", classes="hint")
+            yield Select(opts, value=f"gen:{fits[0]}" if fits else self.CUSTOM, allow_blank=False,
+                         id="tpl-kind")
+            with Horizontal(id="tpl-row"):
+                yield self._titled(Input(placeholder="e.g. Salesforce developer", id="tpl-title"), "Role title")
+                yield self._titled(Input(placeholder="e.g. salesforce, apex, crm", id="tpl-keys"),
+                                   "Keywords from such job posts (optional)")
+            with Horizontal(id="tpl-row2"):
+                yield self._titled(Input(placeholder="e.g. salesforce", id="tpl-name"),
+                                   "Save as (name in the Template list)")
+                yield Button("↻ Write it again", id="tpl-gen")
+            yield TextArea(id="tpl-text", soft_wrap=True)
+            yield Static("Placeholders filled in per recruiter: {first_name} {company} {role} {job_ref} "
+                         "{custom_line} {signature}. First line must start with Subject:", classes="hint")
+            with Horizontal(id="tpl-buttons"):
+                yield Button("Save template  ^S", variant="success", id="tpl-save")
+                yield Button("Close", id="tpl-close")
+
+    @staticmethod
+    def _titled(box: Input, title: str) -> Input:
+        box.border_title = title
+        return box
+
+    def on_mount(self) -> None:
+        self.load_choice()
+
+    @on(Select.Changed, "#tpl-kind")
+    def kind_changed(self) -> None:
+        self.load_choice()
+
+    def load_choice(self) -> None:
+        kind, _, name = str(self.query_one("#tpl-kind", Select).value).partition(":")
+        custom = name == "custom"
+        for i in ("#tpl-title", "#tpl-keys"):
+            self.query_one(i, Input).display = kind == "gen"
+        self.query_one("#tpl-gen", Button).display = kind == "gen"
+        box = self.query_one("#tpl-name", Input)
+        if kind == "edit":
+            box.value, box.disabled = name, True
+            self.query_one("#tpl-text", TextArea).load_text(
+                (sm.TEMPLATES / f"{name}.txt").read_text(encoding="utf-8"))
+            return
+        box.disabled = False
+        box.value = "" if custom else name
+        title = self.query_one("#tpl-title", Input)
+        title.placeholder = ("e.g. Salesforce developer" if custom
+                             else f"optional, default: {template_gen.ROLES[name][1]}")
+        self.write_template()
+
+    @on(Button.Pressed, "#tpl-gen")
+    @on(Input.Submitted, "#tpl-title, #tpl-keys")
+    def write_template(self) -> None:
+        kind, _, role = str(self.query_one("#tpl-kind", Select).value).partition(":")
+        if kind != "gen":
+            return
+        title = self.query_one("#tpl-title", Input).value.strip()
+        keys = self.query_one("#tpl-keys", Input).value.strip()
+        if role == "custom":
+            keys = ", ".join(x for x in (keys, title) if x)
+            name = self.query_one("#tpl-name", Input)
+            if title and not name.value.strip():
+                name.value = template_gen.slug(title)
+        self.query_one("#tpl-text", TextArea).load_text(
+            template_gen.generate(resume_data(), role, keys, title))
+
+    def action_save(self) -> None:
+        name = template_gen.slug(self.query_one("#tpl-name", Input).value)
+        text = self.query_one("#tpl-text", TextArea).text.strip() + "\n"
+        if not text.lower().startswith("subject:"):
+            self.notify("The first line must start with  Subject:", severity="error")
+            return
+        if name == "custom" and not self.query_one("#tpl-name", Input).value.strip():
+            self.notify("Give the template a name first (Save as).", severity="error")
+            return
+        path = sm.TEMPLATES / f"{name}.txt"
+        editing = str(self.query_one("#tpl-kind", Select).value).startswith("edit:")
+        if path.exists() and not editing:
+            def go(ok: bool | None) -> None:
+                if ok:
+                    self._write(path, text)
+            self.app.push_screen(Confirm(f"A template called '{template_gen.label(name)}' already exists.\n"
+                                         "Replace it?", yes="Replace"), go)
+            return
+        self._write(path, text)
+
+    def _write(self, path: Path, text: str) -> None:
+        path.write_text(text, encoding="utf-8")
+        self.dismiss(path.stem)
+
+    @on(Button.Pressed, "#tpl-save")
+    def save_pressed(self) -> None:
+        self.action_save()
+
+    @on(Button.Pressed, "#tpl-close")
+    def action_close(self) -> None:
+        self.dismiss("")
+
+
 class SetupScreen(Screen[bool]):
     """First-run / settings screen: your details, resume and Gmail login."""
 
@@ -129,6 +258,7 @@ class SetupScreen(Screen[bool]):
     def __init__(self, first_run: bool):
         super().__init__()
         self.first_run = first_run
+        self.parsed = None
 
     def compose(self) -> ComposeResult:
         p = config.PROFILE
@@ -192,6 +322,7 @@ class SetupScreen(Screen[bool]):
         try:
             from . import resume_parser
             found = resume_parser.parse_resume(str(src))
+            self.parsed = found
         except Exception as err:
             self.notify(f"Couldn't read that PDF ({err}). You can fill the boxes in by hand.",
                         severity="warning", timeout=8)
@@ -261,8 +392,18 @@ class SetupScreen(Screen[bool]):
         if src.resolve() != dst.resolve():
             shutil.copy(src, dst)
         data["resume_path"] = f"assets/{src.name}"
+        try:
+            from . import resume_parser
+            found = self.parsed or resume_parser.parse_resume(str(dst))
+            data["resume_items"], data["skills"] = found.get("resume_items", []), found.get("skills", [])
+        except Exception:
+            pass
         config.save_profile_merge(data)
         sm.save_env(user, pw)
+        made = template_gen.generate_missing(config.PROFILE, sm.TEMPLATES)
+        if made and not config.PROFILE.get("default_track") and config.PROFILE.get("level") != "fresher":
+            config.save_profile_merge({"default_track": made[0]})
+        self.app.made_templates = made
         self.app.call_from_thread(self.dismiss, True)
 
     def failed(self, msg: str) -> None:
@@ -330,6 +471,18 @@ class MailerApp(App):
     #resume-row Button { margin-left: 1; }
     #setup-buttons { height: auto; margin: 2 0; }
     #setup-buttons Button { margin-right: 2; }
+    #track-row { height: auto; }
+    #track-row Select { width: 1fr; }
+    #track-row Button { min-width: 8; width: 8; margin-left: 1; }
+    TemplateScreen { align: center middle; }
+    #tpl-box { width: 110; max-width: 100%; height: 90%; border: thick $accent; background: $surface;
+               padding: 0 1; border-title-color: $accent; }
+    #tpl-box .hint { padding: 0; }
+    #tpl-row, #tpl-row2, #tpl-buttons { height: auto; }
+    #tpl-row Input, #tpl-row2 Input { width: 1fr; border-title-color: $text-muted; }
+    #tpl-gen { margin-left: 1; margin-top: 0; }
+    #tpl-text { height: 1fr; }
+    #tpl-buttons Button { margin-right: 2; }
     Confirm { align: center middle; }
     #dialog { grid-size: 2; grid-gutter: 1 2; grid-rows: 1fr 3; padding: 1 2;
               width: 64; height: 13; border: thick $accent; background: $surface; }
@@ -341,6 +494,7 @@ class MailerApp(App):
         Binding("ctrl+r", "regenerate", "Reset preview", priority=True),
         Binding("ctrl+n", "clear", "New recruiter", priority=True),
         Binding("ctrl+e", "settings", "Settings", priority=True),
+        Binding("ctrl+t", "templates", "Templates", priority=True),
         Binding("ctrl+q", "quit", "Quit", priority=True),
         Binding("shift+enter", "quick_add", "Add to queue", show=False, priority=True),
     ]
@@ -356,6 +510,7 @@ class MailerApp(App):
         self.pending = []
         self.running = False
         self.stop_event = threading.Event()
+        self.made_templates = []
 
     # ---------- layout ----------
     def compose(self) -> ComposeResult:
@@ -374,8 +529,10 @@ class MailerApp(App):
                         yield Label("Role")
                         yield Input(placeholder="Software Developer", id="role")
                         yield Label("Template")
-                        yield Select([(t.capitalize(), t) for t in tracks()], value=sm.default_track(),
-                                     allow_blank=False, id="track")
+                        with Horizontal(id="track-row"):
+                            yield Select(self.track_options(), value=sm.default_track(),
+                                         allow_blank=False, id="track")
+                            yield Button("✎ ^T", id="open-templates", tooltip="Make or edit templates")
                         yield Label("Job link")
                         yield Input(placeholder="https://...", id="job_link")
                         yield Label("Personal line about the company")
@@ -417,8 +574,8 @@ class MailerApp(App):
                             yield Input(placeholder=".csv / .txt file path", id="bulk-file")
                             yield Button("Import", id="bulk-import")
                         with Horizontal(id="defaults-row"):
-                            yield Select([(f"Template: {t.capitalize()}", t) for t in tracks()],
-                                         value=sm.default_track(), allow_blank=False, id="bulk-track")
+                            yield Select(self.track_options("Template: "), value=sm.default_track(),
+                                         allow_blank=False, id="bulk-track")
                             yield Input(placeholder="Default role: Software Developer", id="bulk-role")
                 yield DataTable(id="queue-table", cursor_type="row", zebra_stripes=True)
               with Horizontal(id="bulk-controls"):
@@ -467,7 +624,8 @@ class MailerApp(App):
 
     def check_action(self, action: str, parameters) -> bool | None:
         # Main-screen shortcuts are disabled while setup or a dialog is open.
-        if action in ("send", "clear", "regenerate", "settings", "quick_add") and len(self.screen_stack) > 1:
+        if action in ("send", "clear", "regenerate", "settings", "quick_add", "templates") \
+                and len(self.screen_stack) > 1:
             return False
         if action == "quick_add":
             f = self.focused
@@ -532,13 +690,47 @@ class MailerApp(App):
         self.notify(f"✓ Added {who}" + (f" ({row['company']})" if row["company"] else "")
                     + f". {len(self.pending)} in queue.", timeout=4)
 
+    @staticmethod
+    def track_options(prefix: str = ""):
+        return [(prefix + template_gen.label(t), t) for t in tracks()]
+
+    def refresh_track_choices(self, select: str | None = None) -> None:
+        for sid, prefix in (("#track", ""), ("#bulk-track", "Template: ")):
+            box = self.query_one(sid, Select)
+            keep = select or (box.value if box.value in tracks() else sm.default_track())
+            box.set_options(self.track_options(prefix))
+            box.value = keep if keep in tracks() else sm.default_track()
+
+    @on(Button.Pressed, "#open-templates")
+    def templates_pressed(self) -> None:
+        self.action_templates()
+
+    def action_templates(self) -> None:
+        if not isinstance(self.screen, (TemplateScreen, SetupScreen)):
+            self.push_screen(TemplateScreen(), self.after_templates)
+
+    def after_templates(self, name: str | None) -> None:
+        if not name:
+            return
+        if name == "followup":
+            self.notify("✓ Follow-up email saved.")
+            return
+        self.refresh_track_choices(select=name)
+        self.action_regenerate()
+        self.notify(f"✓ Saved template '{template_gen.label(name)}'. It's selected in Compose and Bulk.", timeout=6)
+
     def action_settings(self) -> None:
         if not isinstance(self.screen, SetupScreen):
             self.push_screen(SetupScreen(first_run=False), self.after_setup)
 
     def after_setup(self, saved: bool | None) -> None:
         if saved:
-            self.notify("✓ Setup saved. You're ready to send!", timeout=6)
+            made = [template_gen.label(t) for t in self.made_templates]
+            self.made_templates = []
+            self.refresh_track_choices()
+            self.notify("✓ Setup saved. You're ready to send!"
+                        + (f"\nMade templates from your resume for: {', '.join(made)}. "
+                           "Press Ctrl+T to see, edit or add more." if made else ""), timeout=10)
             self.query_one("#attach", Static).update(
                 f"📎 {config.RESUME_PATH}  ·  from {sm.os.environ.get('SMTP_USER', '?')}")
             self.action_regenerate()

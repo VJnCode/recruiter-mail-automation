@@ -76,7 +76,9 @@ def _bullets(lines):
             if cur:
                 items.append(cur)
             cur = ["bullet", BULLET.sub("", line).strip()]
-        elif cur and cur[0] == "bullet" and line[:1].islower():
+        elif cur and cur[0] == "bullet" and (
+                line[:1].islower() or line[:1] in ")]&" or cur[1].count("(") > cur[1].count(")")
+                or re.search(r"(,|&|-|\b(and|or|with|of|the|to|for|in|on|using|via))$", cur[1])):
             cur[1] += " " + line.strip()
         else:
             if cur:
@@ -97,7 +99,14 @@ def _shorten(s, n=150):
         if sep in cut[n // 2:]:
             cut = cut[: cut.rfind(sep)]
             break
-    return cut.rstrip(".,;")
+    if cut.count("(") > cut.count(")"):                          # don't leave a bracket open
+        cut = cut[: cut.rfind("(")]
+    for joiner in (" with ", " via ", " using ", " through ", " for "):  # drop a half-finished clause
+        i = cut.rfind(joiner)
+        if i > n // 2 and len(cut) - i < 30:
+            cut = cut[:i]
+            break
+    return cut.rstrip(".,;( ")
 
 
 def _month_index(mon, year):
@@ -283,6 +292,18 @@ def parse_text(text, links=()):
         if edu_line and (g := re.search(r"(CGPA|GPA)[:\s]*([\d.]+)", edu_line, re.I)) and len(highlights) < 5:
             highlights.append(f"{g.group(1).upper()} {g.group(2)}" + (f" at {college}" if college else ""))
     result["highlights"] = "\n".join(highlights[:5])
+
+    # every usable resume line, so templates for different roles can pick the best-fitting ones
+    items = [_shorten(s, 170) for kind, s in exp_items if kind == "bullet"]
+    name = None
+    for kind, s in proj_items:
+        if kind == "head" and not _is_stack_line(s):
+            name = re.split(r"\s+[—–\-|]\s+|\s*\[", s)[0].strip()
+        elif kind == "bullet":
+            items.append(f"{name}: {_shorten(s, 150)}" if name else _shorten(s, 170))
+    items += [_shorten(s, 170) for kind, s in _bullets(sec.get("achievements", [])) if kind == "bullet"]
+    result["resume_items"] = [i for i in items if len(i) > 15]
+    result["skills"] = skills
     return result
 
 

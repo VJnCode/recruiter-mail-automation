@@ -36,16 +36,22 @@ It tests the Gmail login before saving. Everything is stored **only on your comp
 - **Follow-ups** tab: who is due a follow-up (5 days after the first email) and a button to send them all.
 - It warns you if you're about to email the same recruiter for the same role twice.
 
-Keys: `Ctrl+S` send · `Ctrl+N` new · `Ctrl+R` reset preview · `Ctrl+E` settings · `Ctrl+Q` quit
+Keys: `Ctrl+S` send · `Ctrl+N` new · `Ctrl+R` reset preview · `Ctrl+T` templates · `Ctrl+E` settings · `Ctrl+Q` quit
 
 ## Fresher vs experienced
-Freshers get the `fresher` template, which leads with projects, internships and achievements. Experienced people get `general`, which leads with work experience. You can switch level in settings (Ctrl+E) or pick any template per email.
+Freshers get the `fresher` template, which leads with projects, internships and achievements. Experienced people start on the template that best fits their resume. You can switch level in settings (Ctrl+E) or pick any template per email.
 
 ## Gmail limits (important)
 A free Gmail account can send about **500 emails a day**. Go over that and Google blocks sending for about 24 hours. Mass cold email can also push your messages into spam. The app defaults to **100 a day** and never goes above **450**. A few personalised emails a day get far more replies than hundreds of identical ones.
 
-## Templates
-On first run, the example templates are copied to the `templates/` folder inside your data folder, where you can edit them. Each `.txt` file there shows up in the Template dropdown, so you can add `backend.txt`, `ai.txt` and so on to pitch different projects for different roles. See [the template guide](src/recruiter_mailer/templates_example/README.md) for the placeholders.
+## Templates (made from your resume)
+Templates are written from **your own resume**, so they fit whatever kind of work you do.
+
+- **During setup**, the app works out which kinds of roles your resume fits (backend, frontend, full-stack, data, AI/ML, DevOps/cloud, mobile, QA) and writes a template for each, using the resume lines that fit that role best. You also get `general` and `fresher` templates.
+- **Press Ctrl+T** (or the ✎ button next to Template) to make a template for any other role. Pick a role type, or choose "another role" and type a title and a few keywords from such job posts, e.g. `Salesforce developer` with `salesforce, apex, crm`. The app picks the matching lines from your resume, and you can edit the text before saving. The same screen edits existing templates and the follow-up email.
+- Everything happens on your computer; no AI service is used. The app only uses what is in your resume, so if a role needs skills your resume doesn't show, add them to the resume or type them into the template yourself.
+
+Templates are plain `.txt` files in the `templates/` folder inside your data folder. See [the template guide](src/recruiter_mailer/templates_example/README.md) for the placeholders.
 
 ## Command line (optional)
 Put recruiters in `recruiters.csv` in your data folder (format: [recruiters.example.csv](recruiters.example.csv)), then:
