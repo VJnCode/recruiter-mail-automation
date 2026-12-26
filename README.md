@@ -6,8 +6,10 @@ A terminal app that sends personalised cold emails to recruiters from your Gmail
 Needs Python 3.10+.
 
 ```bash
-pip install git+https://github.com/VJnCode/recruiter-mail-automation.git
+pip install recruiter-mailer
 ```
+
+To get the latest unreleased code instead: `pip install git+https://github.com/VJnCode/recruiter-mail-automation.git`
 
 Then start it from any terminal:
 
