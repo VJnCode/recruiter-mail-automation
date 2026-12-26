@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "recruiter-mailer"
-version = "0.1.1"
+version = "0.1.2"
 description = "Terminal app to send personalised emails (with your resume) to recruiters from Gmail, in bulk or one by one, with follow-ups."
 readme = "README.md"
 requires-python = ">=3.10"

@@ -1,0 +1,13 @@
+Subject: {role} at {company} – {headline}
+
+Hi {first_name},
+
+I'm {name}, {about}. I enjoy digging into data and turning it into clear answers, and I'd love to be considered for the {role} role at {company}{job_ref}.
+
+Data work I've done:
+{highlights}
+{custom_line}
+I'm comfortable cleaning and exploring data, writing queries, and presenting what I find. My resume is attached. Would you be open to a short call this week?
+
+Best regards,
+{signature}
