@@ -16,6 +16,7 @@ import argparse
 import csv
 import os
 import random
+import re
 import shutil
 import smtplib
 import sys
@@ -34,7 +35,12 @@ TEMPLATES = ROOT / "templates"
 EXAMPLE_TEMPLATES = ROOT / "templates_example"
 ENV_FILE = ROOT / ".env"
 LOG_FIELDS = ["email", "company", "role", "kind", "subject", "message_id", "sent_at"]
-STOP_STATUSES = {"replied", "skip", "rejected", "hired", "bounced"}
+STOP_STATUSES = {"replied", "skip", "rejected", "hired", "bounced", "failed"}
+FREE_MAIL = {"gmail", "googlemail", "yahoo", "ymail", "outlook", "hotmail", "live", "msn", "icloud", "me",
+             "aol", "proton", "protonmail", "rediffmail", "zohomail", "gmx", "mail", "yandex"}
+GENERIC_LOCAL = {"hr", "careers", "career", "jobs", "job", "recruit", "recruiting", "recruitment", "recruiter",
+                 "talent", "hiring", "info", "contact", "admin", "people", "team", "hello", "support", "apply"}
+EMAIL_RE = re.compile(r"^[\w.+'-]+@[\w-]+(\.[\w-]+)+$")
 
 
 # ---------- helpers ----------
@@ -66,9 +72,10 @@ def env_complete():
 def ensure_templates():
     """First run: copy the example templates into templates/ (which is yours to edit, not committed)."""
     TEMPLATES.mkdir(exist_ok=True)
+    first_time = not tracks()
     for src in EXAMPLE_TEMPLATES.glob("*.txt"):
         dst = TEMPLATES / src.name
-        if not dst.exists() and (src.stem == "followup" or not tracks()):
+        if not dst.exists() and (src.stem == "followup" or first_time):
             shutil.copy(src, dst)
 
 
@@ -76,9 +83,38 @@ def tracks():
     return sorted(p.stem for p in TEMPLATES.glob("*.txt") if p.stem != "followup")
 
 
+def daily_limit():
+    return min(int(config.PROFILE.get("daily_limit") or config.DAILY_LIMIT), config.GMAIL_HARD_LIMIT)
+
+
+def sent_today(log=None):
+    today = datetime.now().date().isoformat()
+    return sum(1 for e in (log if log is not None else read_csv(LOG)) if e.get("sent_at", "").startswith(today))
+
+
+def company_from_email(email):
+    """hr@careers.acme.co.in -> 'Acme'; free-mail addresses -> ''."""
+    labels = email.split("@")[-1].lower().split(".")
+    labels = [l for l in labels if l not in {"com", "co", "in", "io", "org", "net", "ai", "tech", "us", "uk",
+                                             "dev", "app", "biz", "info", "careers", "jobs", "mail", "hr"}]
+    if not labels or labels[-1] in FREE_MAIL:
+        return ""
+    return labels[-1].replace("-", " ").title()
+
+
+def name_from_email(email):
+    """priya.sharma@x.com -> 'Priya Sharma'; hr@x.com -> ''."""
+    local = email.split("@")[0].lower()
+    m = re.fullmatch(r"([a-z]{2,})[._]([a-z]{2,})", local)
+    if m and m.group(1) not in GENERIC_LOCAL and m.group(2) not in GENERIC_LOCAL:
+        return f"{m.group(1).title()} {m.group(2).title()}"
+    return ""
+
+
 def default_track():
     t = tracks()
-    for want in (config.PROFILE.get("default_track"), config.DEFAULT_TRACK):
+    level_track = "fresher" if config.PROFILE.get("level") == "fresher" else None
+    for want in (config.PROFILE.get("default_track"), level_track, config.DEFAULT_TRACK):
         if want in t:
             return want
     return t[0] if t else ""
@@ -138,7 +174,7 @@ def render(template_name, row, extra=None):
         "highlights": "\n".join(f"- {h.strip()}" for h in p.get("highlights", "").splitlines() if h.strip()),
         "first_name": rname.split()[0] if rname else "there",
         "recruiter_name": rname or "there",
-        "company": row["company"],
+        "company": row.get("company") or "your company",
         "role": row.get("role") or "Software Developer",
         "job_ref": f" ({row['job_link']})" if row.get("job_link") else "",
         "custom_line": f"\n{custom}\n" if custom else "",
@@ -146,6 +182,8 @@ def render(template_name, row, extra=None):
         **(extra or {}),
     })
     subject = subject_line.split(":", 1)[1].strip().format_map(values)
+    if not row.get("company"):
+        subject = subject.replace(" at your company", "")
     return subject, body.strip().format_map(values) + "\n"
 
 
@@ -186,7 +224,7 @@ def plan_initial(recruiters, log):
     already = {key(e) for e in log if e["kind"] == "initial"}
     jobs = []
     for r in recruiters:
-        if not r.get("email") or not r.get("company"):
+        if not r.get("email"):
             continue
         if r.get("status", "").lower() in STOP_STATUSES or key(r) in already:
             continue
@@ -218,7 +256,11 @@ def run(jobs, send):
     if not jobs:
         print("Nothing to send.")
         return
-    jobs = jobs[: config.MAX_EMAILS_PER_RUN]
+    room = daily_limit() - sent_today()
+    if room <= 0:
+        print(f"Daily limit reached ({daily_limit()}/day). Run again tomorrow.")
+        return
+    jobs = jobs[:room]
     for i, j in enumerate(jobs, 1):
         preview(i, j["row"]["email"], j["subject"], j["body"])
     print(f"\n{len(jobs)} email(s) ready.")
@@ -272,7 +314,7 @@ def main():
     log = read_csv(LOG)
 
     if args.test:
-        sample = next((r for r in recruiters if r.get("company")), None)
+        sample = next((r for r in recruiters if r.get("email")), None)
         if not sample:
             sys.exit("Add at least one row to recruiters.csv first.")
         subject, body = render(sample.get("track") or default_track(), sample)

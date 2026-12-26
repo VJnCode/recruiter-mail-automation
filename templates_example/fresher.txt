@@ -1,0 +1,13 @@
+Subject: {role} at {company} – {headline}
+
+Hi {first_name},
+
+I'm {name}, {about}. I'm excited to apply for the {role} role at {company}{job_ref}.
+
+Here's what I've built and achieved so far:
+{highlights}
+{custom_line}
+I learn quickly and would really value the chance to start my career with your team. My resume is attached. Could we set up a short call?
+
+Best regards,
+{signature}

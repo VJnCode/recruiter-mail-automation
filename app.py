@@ -4,8 +4,12 @@ Run:  python app.py      (or double-click "Send Recruiter Mail.bat")
 """
 
 import csv
+import random
+import re
 import shutil
 import smtplib
+import threading
+import time
 from pathlib import Path
 from datetime import datetime, timedelta
 
@@ -14,7 +18,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll, Grid
 from textual.screen import ModalScreen, Screen
-from textual.widgets import (Button, DataTable, Footer, Header, Input, Label, Select,
+from textual.widgets import (Button, DataTable, Footer, Header, Input, Label, ProgressBar, Select,
                              Static, TabbedContent, TabPane, TextArea)
 
 import config
@@ -38,6 +42,52 @@ def save_recruiter(row):
         w.writerow({k: row.get(k, "") for k in FIELDS})
 
 
+def add_recruiters(new_rows):
+    """Append many recruiters at once. Returns (added, duplicates)."""
+    existing = {r["email"].lower() for r in sm.read_csv(sm.RECRUITERS) if r.get("email")}
+    existing |= {e["email"].lower() for e in sm.read_csv(sm.LOG)}
+    fresh = []
+    for r in new_rows:
+        e = r["email"].lower()
+        if e not in existing:
+            existing.add(e)
+            fresh.append(r)
+    if fresh:
+        new = not sm.RECRUITERS.exists()
+        with open(sm.RECRUITERS, "a", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=FIELDS)
+            if new:
+                w.writeheader()
+            for r in fresh:
+                w.writerow({k: r.get(k, "") for k in FIELDS})
+    return len(fresh), len(new_rows) - len(fresh)
+
+
+def parse_lines(text, role, track):
+    """One recruiter per line: email | email, name | email, name, company, role (comma or tab separated)."""
+    rows, bad = [], []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = [p.strip().strip('"') for p in (line.split("\t") if "\t" in line else line.split(","))]
+        emails = [p for p in parts if sm.EMAIL_RE.match(p)]
+        if not emails:
+            if "@" in line or not re.search(r"email", line, re.I):   # skip header rows silently
+                bad.append(line)
+            continue
+        email = emails[0]
+        rest = [p for p in parts if p and p != email]
+        rows.append({
+            "email": email,
+            "name": rest[0] if len(rest) > 0 else sm.name_from_email(email),
+            "company": rest[1] if len(rest) > 1 else sm.company_from_email(email),
+            "role": rest[2] if len(rest) > 2 else role,
+            "track": track,
+        })
+    return rows, bad
+
+
 def set_status(email, company, role, status):
     rows = sm.read_csv(sm.RECRUITERS)
     target = (email.lower(), company.lower(), role.lower())
@@ -52,14 +102,15 @@ def set_status(email, company, role, status):
 
 
 class Confirm(ModalScreen[bool]):
-    def __init__(self, question: str):
+    def __init__(self, question: str, yes: str = "Send"):
         super().__init__()
         self.question = question
+        self.yes = yes
 
     def compose(self) -> ComposeResult:
         with Grid(id="dialog"):
             yield Label(self.question, id="question")
-            yield Button("Send", variant="success", id="yes")
+            yield Button(self.yes, variant="success", id="yes")
             yield Button("Cancel", variant="default", id="no")
 
     @on(Button.Pressed)
@@ -87,15 +138,24 @@ class SetupScreen(Screen[bool]):
                          "(profile.json and .env), and none of it is committed to git." if self.first_run
                          else "[b]Settings[/b]  Changes are saved to profile.json and .env on this computer.",
                          id="setup-intro")
-            yield Static("── About you ──", classes="section")
+            yield Static("── 1. Your resume ──", classes="section")
+            yield Label("Resume PDF: full path, e.g. C:\\Users\\you\\Downloads\\resume.pdf "
+                        "(tip: drag the file into this window) *")
+            with Horizontal(id="resume-row"):
+                yield Input(value=config.RESUME_PATH, id="p-resume")
+                yield Button("Read resume", variant="primary", id="read-resume")
+            yield Static("Press Read resume (or Enter) to fill in everything below from your resume. "
+                         "Only empty boxes are filled. Check them before saving.", classes="hint")
+            yield Static("── 2. About you (edit anything) ──", classes="section")
+            yield Label("Experience level *")
+            yield Select([("Fresher / student", "fresher"), ("Experienced", "experienced")],
+                         value=p.get("level") or "fresher", allow_blank=False, id="p-level")
             for key, label, req in config.PROFILE_FIELDS:
                 yield Label(label + (" *" if req else ""))
                 yield Input(value=p.get(key, ""), id=f"p-{key}")
             yield Label("Highlights, one per line (shown as bullet points in the email) *")
             yield TextArea(p.get("highlights", ""), id="p-highlights")
-            yield Label("Resume PDF: full path, e.g. C:\\Users\\you\\Downloads\\resume.pdf *")
-            yield Input(value=config.RESUME_PATH, id="p-resume")
-            yield Static("── Gmail used to send ──", classes="section")
+            yield Static("── 3. Gmail used to send ──", classes="section")
             yield Static("Needs a 16-character App Password, not your normal password: Google Account → "
                          "Security → 2-Step Verification (turn on) → App passwords.", classes="hint")
             yield Label("Gmail address *")
@@ -116,6 +176,43 @@ class SetupScreen(Screen[bool]):
     def cancel_pressed(self) -> None:
         self.action_cancel()
 
+    def _resume_path(self) -> Path:
+        raw = self.query_one("#p-resume", Input).value.strip().strip('"').strip("'").strip("& '\"")
+        return Path(raw) if Path(raw).is_absolute() else config.ROOT / raw
+
+    @on(Button.Pressed, "#read-resume")
+    @on(Input.Submitted, "#p-resume")
+    def read_resume(self) -> None:
+        src = self._resume_path()
+        if not src.is_file() or src.suffix.lower() != ".pdf":
+            self.notify("Resume file not found. Paste the full path to a .pdf file.", severity="error")
+            return
+        try:
+            import resume_parser
+            found = resume_parser.parse_resume(str(src))
+        except Exception as err:
+            self.notify(f"Couldn't read that PDF ({err}). You can fill the boxes in by hand.",
+                        severity="warning", timeout=8)
+            return
+        filled = []
+        for key, label, _ in config.PROFILE_FIELDS:
+            box = self.query_one(f"#p-{key}", Input)
+            if found.get(key) and not box.value.strip():
+                box.value = found[key]
+                filled.append(key)
+        hl = self.query_one("#p-highlights", TextArea)
+        if found.get("highlights") and not hl.text.strip():
+            hl.load_text(found["highlights"])
+            filled.append("highlights")
+        if found.get("level"):
+            self.query_one("#p-level", Select).value = found["level"]
+        gmail = self.query_one("#smtp-user", Input)
+        if not gmail.value.strip() and found.get("email", "").lower().endswith("@gmail.com"):
+            gmail.value = found["email"]
+        lvl = "fresher" if found.get("level") == "fresher" else "experienced"
+        self.notify(f"Read your resume: filled {len(filled)} box(es), detected you as {lvl}. "
+                    "Check everything, then scroll down to add your Gmail login.", timeout=8)
+
     @on(Button.Pressed, "#setup-save")
     def save_pressed(self) -> None:
         data = {k: self.query_one(f"#p-{k}", Input).value.strip() for k, _, _ in config.PROFILE_FIELDS}
@@ -123,9 +220,9 @@ class SetupScreen(Screen[bool]):
         missing = [label for k, label, req in config.PROFILE_FIELDS if req and not data[k]]
         if not data["highlights"]:
             missing.append("Highlights")
-        resume = self.query_one("#p-resume", Input).value.strip().strip('"').strip("'")
-        src = Path(resume) if Path(resume).is_absolute() else config.ROOT / resume
-        if not resume or not src.is_file() or src.suffix.lower() != ".pdf":
+        data["level"] = self.query_one("#p-level", Select).value
+        src = self._resume_path()
+        if not src.is_file() or src.suffix.lower() != ".pdf":
             missing.append("Resume PDF (file not found or not a .pdf)")
         user = self.query_one("#smtp-user", Input).value.strip()
         pw = self.query_one("#smtp-pass", Input).value.strip()
@@ -162,7 +259,7 @@ class SetupScreen(Screen[bool]):
         if src.resolve() != dst.resolve():
             shutil.copy(src, dst)
         data["resume_path"] = f"assets/{src.name}"
-        config.save_profile(data)
+        config.save_profile_merge(data)
         sm.save_env(user, pw)
         self.app.call_from_thread(self.dismiss, True)
 
@@ -191,11 +288,26 @@ class MailerApp(App):
     .bar { height: auto; padding: 1 0 0 0; }
     .bar Button { margin-right: 1; }
     .hint { color: $text-muted; padding: 1 0 0 0; }
+    #bulk-top { height: 12; }
+    #paste { width: 1fr; height: 100%; }
+    #bulk-side { width: 46; padding: 0 0 0 1; }
+    #bulk-side Input, #bulk-side Select { margin-bottom: 1; }
+    #bulk-side Button { width: 100%; margin-bottom: 1; }
+    #queue-table { height: 1fr; }
+    #bulk-controls { height: auto; padding-top: 1; }
+    #bulk-controls Input { width: 12; }
+    #bulk-controls Label { padding: 1 1 0 1; }
+    #bulk-controls Button { margin-left: 1; }
+    #bulk-status { height: auto; padding-top: 1; }
+    #bulk-progress { padding-top: 1; }
     #setup { padding: 0 2; }
     #setup Label { margin-top: 1; color: $text-muted; }
     #setup .section { margin-top: 2; color: $accent; text-style: bold; }
     #setup-intro { margin-top: 1; }
     #p-highlights { height: 8; }
+    #resume-row { height: auto; }
+    #resume-row Input { width: 1fr; }
+    #resume-row Button { margin-left: 1; }
     #setup-buttons { height: auto; margin: 2 0; }
     #setup-buttons Button { margin-right: 2; }
     Confirm { align: center middle; }
@@ -219,6 +331,9 @@ class MailerApp(App):
         self.sending = False
         self.dup_warn = False
         self.due = []
+        self.pending = []
+        self.running = False
+        self.stop_event = threading.Event()
 
     # ---------- layout ----------
     def compose(self) -> ComposeResult:
@@ -232,7 +347,7 @@ class MailerApp(App):
                         yield Input(placeholder="recruiter@company.com", id="email")
                         yield Label("Name")
                         yield Input(placeholder="Priya Sharma", id="name")
-                        yield Label("Company *")
+                        yield Label("Company (guessed from email if empty)")
                         yield Input(placeholder="Acme Corp", id="company")
                         yield Label("Role")
                         yield Input(placeholder="Software Developer", id="role")
@@ -253,6 +368,32 @@ class MailerApp(App):
                         yield Static(f"📎 {config.RESUME_PATH}  ·  from {sm.os.environ.get('SMTP_USER', '?')}",
                                      id="attach")
                         yield Static("", id="warn")
+            with TabPane("📨  Bulk", id="tab-bulk"):
+                with Horizontal(id="bulk-top"):
+                    yield TextArea(id="paste")
+                    with Vertical(id="bulk-side"):
+                        yield Input(placeholder="Role for all (default: Software Developer)", id="bulk-role")
+                        yield Select([(t.capitalize(), t) for t in tracks()], value=sm.default_track(),
+                                     allow_blank=False, id="bulk-track")
+                        yield Button("Add pasted emails to queue", variant="primary", id="bulk-add")
+                        yield Input(placeholder="or a .csv / .txt file path", id="bulk-file")
+                        yield Button("Import file", id="bulk-import")
+                yield Static("Paste one per line:  email   or   email, name, company, role   "
+                             "(copy-paste from Excel works too). Company and name are guessed from the "
+                             "address if missing.", classes="hint")
+                yield DataTable(id="queue-table", cursor_type="row", zebra_stripes=True)
+                with Horizontal(id="bulk-controls"):
+                    yield Label("Per day")
+                    yield Input(str(sm.daily_limit()), id="daily-limit", restrict=r"\d*")
+                    yield Label("Delay (s)")
+                    yield Input(config.PROFILE.get("delay") or "-".join(map(str, config.DELAY_SECONDS)),
+                                id="delay", restrict=r"[\d\-]*")
+                    yield Button("▶ Start sending", variant="success", id="bulk-start")
+                    yield Button("■ Stop", variant="error", id="bulk-stop", disabled=True)
+                    yield Button("Remove selected", id="bulk-remove")
+                    yield Button("Clear queue", id="bulk-clear")
+                yield ProgressBar(id="bulk-progress", show_eta=False)
+                yield Static("", id="bulk-status")
             with TabPane("📜  Sent", id="tab-sent"):
                 yield DataTable(id="sent-table", cursor_type="row", zebra_stripes=True)
                 with Horizontal(classes="bar"):
@@ -277,6 +418,9 @@ class MailerApp(App):
         st.add_columns("Sent at", "Type", "Email", "Company", "Role", "Status")
         ft = self.query_one("#follow-table", DataTable)
         ft.add_columns("First sent", "Email", "Company", "Role", "Days ago")
+        qt = self.query_one("#queue-table", DataTable)
+        qt.add_columns("Email", "Name", "Company", "Role", "Template")
+        self.query_one("#paste", TextArea).border_title = "Paste recruiters here"
         self.refresh_tables()
         self.regenerate()
         self.query_one("#email", Input).focus()
@@ -311,7 +455,7 @@ class MailerApp(App):
 
     def regenerate(self) -> None:
         r = self.row()
-        shown = {**r, "company": r["company"] or "[Company]"}
+        shown = {**r, "company": r["company"] or sm.company_from_email(r["email"]) or "[Company]"}
         subject, body = sm.render(r["track"], shown)
         self.query_one("#subject", Input).value = subject
         self._generated_body = body
@@ -373,22 +517,22 @@ class MailerApp(App):
             self.query_one("#email", Input).focus()
             return
         if not r["company"]:
-            self.notify("Company is required.", severity="error")
-            self.query_one("#company", Input).focus()
+            r["company"] = sm.company_from_email(r["email"])
+        if sm.sent_today() >= sm.daily_limit():
+            self.notify(f"Today's limit ({sm.daily_limit()}) is reached. Raise it in the Bulk tab, "
+                        "or send tomorrow.", severity="warning")
             return
         subject = self.query_one("#subject", Input).value.strip()
         body = self.query_one("#body", TextArea).text
         if "[Company]" in subject + body:
-            self.regenerate()
-            subject = self.query_one("#subject", Input).value.strip()
-            body = self.query_one("#body", TextArea).text
+            subject, body = sm.render(r["track"], r)
         dup = " (you've emailed them before!)" if self.dup_warn else ""
 
         def go(ok: bool | None) -> None:
             if ok:
                 self.send_worker(r, subject, body)
 
-        self.push_screen(Confirm(f"Send to {r['email']}\nat {r['company']} with resume attached?{dup}"), go)
+        self.push_screen(Confirm(f"Send to {r['email']}\nat {r['company'] or 'their company'} with resume attached?{dup}"), go)
 
     @work(thread=True, exclusive=True)
     def send_worker(self, r: dict, subject: str, body: str) -> None:
@@ -437,6 +581,31 @@ class MailerApp(App):
             days = (datetime.now() - datetime.fromisoformat(sent)).days if sent else "?"
             ft.add_row(sent[:10], r["email"], r["company"], r.get("role", ""), str(days))
         self.query_one(TabbedContent).get_tab("tab-follow").label = f"⏰  Follow-ups ({len(self.due)})"
+        recruiters = sm.read_csv(sm.RECRUITERS)
+        done = {sm.key(e) for e in log if e["kind"] == "initial"}
+        self.pending = [r for r in recruiters if r.get("email") and sm.key(r) not in done
+                        and r.get("status", "").lower() not in sm.STOP_STATUSES]
+        qt = self.query_one("#queue-table", DataTable)
+        qt.clear()
+        for r in self.pending:
+            qt.add_row(r["email"], r.get("name", ""), r.get("company", "") or "—", r.get("role", ""),
+                       r.get("track", "") or sm.default_track(), key=r["email"].lower())
+        self.query_one(TabbedContent).get_tab("tab-bulk").label = f"📨  Bulk ({len(self.pending)})"
+        self.update_bulk_status(log)
+
+    def update_bulk_status(self, log=None, extra: str = "") -> None:
+        today, limit = sm.sent_today(log), sm.daily_limit()
+        room = max(limit - today, 0)
+        n = min(len(self.pending), room)
+        lo, hi = self.delay_range()
+        mins = max(1, round(n * (lo + hi) / 2 / 60))
+        msg = (f"Queue: [b]{len(self.pending)}[/b] waiting · sent today: [b]{today}/{limit}[/b]")
+        if self.pending and not self.running:
+            msg += (f" · next run sends {n} (about {mins} min, keep the app open)" if n
+                    else " · daily limit reached, the rest go out tomorrow")
+            if len(self.pending) > n > 0:
+                msg += f"; {len(self.pending) - n} wait for tomorrow"
+        self.query_one("#bulk-status", Static).update(msg + (f"\n{extra}" if extra else ""))
 
     @on(Button.Pressed, "#refresh-sent")
     @on(Button.Pressed, "#refresh-follow")
@@ -457,46 +626,242 @@ class MailerApp(App):
         self.refresh_tables()
         self.notify(f"{email} marked {new}.")
 
-    @on(Button.Pressed, "#send-followups")
-    def followups_pressed(self) -> None:
-        if not self.due:
-            self.notify("No follow-ups due.")
+    # ---------- bulk ----------
+    def delay_range(self) -> tuple[int, int]:
+        try:
+            raw = self.query_one("#delay", Input).value
+        except Exception:
+            raw = config.PROFILE.get("delay") or ""
+        nums = [int(x) for x in re.findall(r"\d+", raw)]
+        if not nums:
+            return config.DELAY_SECONDS
+        lo, hi = nums[0], nums[1] if len(nums) > 1 else nums[0]
+        return max(5, min(lo, hi)), max(5, lo, hi)
+
+    @on(Input.Changed, "#daily-limit")
+    @on(Input.Changed, "#delay")
+    def bulk_settings_changed(self) -> None:
+        val = self.query_one("#daily-limit", Input).value
+        if val.isdigit() and int(val) > 0:
+            lim = min(int(val), config.GMAIL_HARD_LIMIT)
+            lo, hi = self.delay_range()
+            config.save_profile_merge({"daily_limit": lim, "delay": f"{lo}-{hi}"})
+            if int(val) > config.GMAIL_HARD_LIMIT:
+                self.notify(f"Capped at {config.GMAIL_HARD_LIMIT}/day; Gmail locks accounts that send more.",
+                            severity="warning")
+        self.update_bulk_status()
+
+    def _add_rows(self, rows, bad) -> None:
+        added, dups = add_recruiters(rows)
+        self.refresh_tables()
+        msg = f"Added {added} to the queue."
+        if dups:
+            msg += f" Skipped {dups} already in your list or already emailed."
+        if bad:
+            msg += f" {len(bad)} line(s) had no valid email, e.g. {bad[0][:40]!r}."
+        self.notify(msg, severity="warning" if bad else "information", timeout=8)
+
+    @on(Button.Pressed, "#bulk-add")
+    def bulk_add(self) -> None:
+        area = self.query_one("#paste", TextArea)
+        role = self.query_one("#bulk-role", Input).value.strip() or "Software Developer"
+        rows, bad = parse_lines(area.text, role, self.query_one("#bulk-track", Select).value)
+        if not rows and not bad:
+            self.notify("Paste some email addresses first.", severity="warning")
             return
-        n = min(len(self.due), config.MAX_EMAILS_PER_RUN)
+        self._add_rows(rows, bad)
+        if rows:
+            area.load_text("")
+
+    @on(Button.Pressed, "#bulk-import")
+    @on(Input.Submitted, "#bulk-file")
+    def bulk_import(self) -> None:
+        raw = self.query_one("#bulk-file", Input).value.strip().strip("& ").strip('"').strip("'")
+        path = Path(raw)
+        if not raw or not path.is_file():
+            self.notify("File not found. Paste the full path to a .csv or .txt file "
+                        "(in Excel: File → Save As → CSV).", severity="error")
+            return
+        role = self.query_one("#bulk-role", Input).value.strip() or "Software Developer"
+        track = self.query_one("#bulk-track", Select).value
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        first = text.splitlines()[0].lower() if text.strip() else ""
+        if "email" in first and "@" not in first:          # CSV with a header row
+            rows = []
+            for r in csv.DictReader(text.splitlines()):
+                r = {k.strip().lower(): (v or "").strip() for k, v in r.items() if k}
+                email = r.get("email") or r.get("email address") or r.get("e-mail") or ""
+                if not sm.EMAIL_RE.match(email):
+                    continue
+                rows.append({"email": email, "name": r.get("name") or sm.name_from_email(email),
+                             "company": r.get("company") or sm.company_from_email(email),
+                             "role": r.get("role") or role, "track": r.get("track") or track,
+                             "job_link": r.get("job_link", ""), "custom_line": r.get("custom_line", "")})
+            self._add_rows(rows, [])
+        else:
+            self._add_rows(*parse_lines(text, role, track))
+
+    @on(Button.Pressed, "#bulk-remove")
+    def bulk_remove(self) -> None:
+        qt = self.query_one("#queue-table", DataTable)
+        if not qt.row_count or self.running:
+            return
+        email = qt.coordinate_to_cell_key(qt.cursor_coordinate).row_key.value
+        r = next(r for r in self.pending if r["email"].lower() == email)
+        set_status(r["email"], r.get("company", ""), r.get("role", ""), "skip")
+        self.refresh_tables()
+        self.notify(f"Removed {r['email']} from the queue.")
+
+    @on(Button.Pressed, "#bulk-clear")
+    def bulk_clear(self) -> None:
+        if not self.pending or self.running:
+            return
 
         def go(ok: bool | None) -> None:
             if ok:
-                self.followup_worker(self.due[:n])
+                for r in self.pending:
+                    set_status(r["email"], r.get("company", ""), r.get("role", ""), "skip")
+                self.refresh_tables()
+                self.notify("Queue cleared.")
 
-        self.push_screen(Confirm(f"Send {n} follow-up email(s)?\n(short pause between each)"), go)
+        self.push_screen(Confirm(f"Remove all {len(self.pending)} waiting recruiter(s) from the queue?",
+                                 yes="Remove"), go)
 
-    @work(thread=True, exclusive=True)
-    def followup_worker(self, jobs: list) -> None:
-        import random, time
-        try:
-            server = sm.smtp_connect()
-        except BaseException as err:
-            self.call_from_thread(self.notify, f"Login failed: {err}", severity="error")
+    @on(Button.Pressed, "#bulk-start")
+    def bulk_start(self) -> None:
+        if self.running:
             return
-        sent = 0
-        for i, j in enumerate(jobs):
-            r = j["row"]
-            msg = sm.build_message(r["email"], j["subject"], j["body"], False, j["reply_to"])
-            try:
-                server.send_message(msg)
-            except Exception as err:
-                self.call_from_thread(self.notify, f"✗ {r['email']}: {err}", severity="error")
-                continue
-            sm.append_log(dict(email=r["email"], company=r["company"], role=r.get("role", ""), kind="followup",
-                               subject=j["subject"], message_id=msg["Message-ID"],
-                               sent_at=datetime.now().isoformat(timespec="seconds")))
-            sent += 1
-            self.call_from_thread(self.notify, f"✓ Follow-up {sent}/{len(jobs)} sent to {r['email']}")
-            self.call_from_thread(self.refresh_tables)
-            if i < len(jobs) - 1:
-                time.sleep(random.randint(*config.DELAY_SECONDS))
-        server.quit()
-        self.call_from_thread(self.notify, f"Done: {sent} follow-up(s) sent.", timeout=8)
+        if not self.pending:
+            self.notify("The queue is empty. Paste or import some emails first.", severity="warning")
+            return
+        room = sm.daily_limit() - sm.sent_today()
+        if room <= 0:
+            self.notify(f"Today's limit ({sm.daily_limit()}) is reached. The queue will be here tomorrow.",
+                        severity="warning")
+            return
+        jobs = sm.plan_initial(sm.read_csv(sm.RECRUITERS), sm.read_csv(sm.LOG))[:room]
+        lo, hi = self.delay_range()
+        mins = max(1, round(len(jobs) * (lo + hi) / 2 / 60))
+        later = len(self.pending) - len(jobs)
+
+        def go(ok: bool | None) -> None:
+            if ok:
+                self.run_queue(jobs, "email")
+
+        self.push_screen(Confirm(
+            f"Send {len(jobs)} email(s) now, each with your resume?\n"
+            f"About {mins} min ({lo}-{hi}s between emails). Keep the app open."
+            + (f"\n{later} more will wait for tomorrow (daily limit)." if later > 0 else "")), go)
+
+    @on(Button.Pressed, "#bulk-stop")
+    def bulk_stop(self) -> None:
+        self.stop_event.set()
+        self.notify("Stopping…")
+
+    @on(Button.Pressed, "#send-followups")
+    def followups_pressed(self) -> None:
+        if self.running:
+            self.notify("A bulk send is already running.", severity="warning")
+            return
+        if not self.due:
+            self.notify("No follow-ups due.")
+            return
+        room = sm.daily_limit() - sm.sent_today()
+        jobs = self.due[:max(room, 0)]
+        if not jobs:
+            self.notify("Today's daily limit is reached. Try again tomorrow.", severity="warning")
+            return
+
+        def go(ok: bool | None) -> None:
+            if ok:
+                self.query_one(TabbedContent).active = "tab-bulk"
+                self.run_queue(jobs, "follow-up")
+
+        self.push_screen(Confirm(f"Send {len(jobs)} follow-up email(s)?\n"
+                                 "Progress shows on the Bulk tab."), go)
+
+    def _set_running(self, running: bool) -> None:
+        self.running = running
+        self.query_one("#bulk-start", Button).disabled = running
+        self.query_one("#bulk-stop", Button).disabled = not running
+        self.query_one("#send-followups", Button).disabled = running
+
+    def _progress(self, done: int, total: int, text: str) -> None:
+        self.query_one("#bulk-progress", ProgressBar).update(total=total, progress=done)
+        self.refresh_tables()
+        self.update_bulk_status(extra=text)
+
+    @work(thread=True, exclusive=True, group="runner")
+    def run_queue(self, jobs: list, what: str) -> None:
+        ui = self.call_from_thread
+        self.stop_event.clear()
+        ui(self._set_running, True)
+        server, sent, failed, total, reason = None, 0, 0, len(jobs), ""
+        lo, hi = self.delay_range()
+        try:
+            for i, j in enumerate(jobs):
+                if self.stop_event.is_set():
+                    reason = "Stopped by you."
+                    break
+                if sm.sent_today() >= sm.daily_limit():
+                    reason = "Daily limit reached. Press Start again tomorrow."
+                    break
+                r = j["row"]
+                ui(self._progress, i, total, f"Sending {i + 1}/{total} to {r['email']}…")
+                msg = sm.build_message(r["email"], j["subject"], j["body"], j["attach"], j["reply_to"])
+                try:
+                    if server is None:
+                        server = sm.smtp_connect()
+                    try:
+                        server.send_message(msg)
+                    except smtplib.SMTPServerDisconnected:
+                        server = sm.smtp_connect()
+                        server.send_message(msg)
+                except smtplib.SMTPRecipientsRefused:
+                    set_status(r["email"], r.get("company", ""), r.get("role", ""), "failed")
+                    failed += 1
+                    continue
+                except (smtplib.SMTPDataError, smtplib.SMTPSenderRefused) as err:
+                    text = str(err).lower()
+                    if "5.4.5" in text or "limit" in text or "quota" in text:
+                        reason = "Gmail says today's sending limit is used up. The rest stay queued for tomorrow."
+                        break
+                    set_status(r["email"], r.get("company", ""), r.get("role", ""), "failed")
+                    failed += 1
+                    continue
+                except SystemExit as err:
+                    reason = str(err)
+                    break
+                except Exception as err:
+                    reason = f"Stopped: {err}. Check your internet, then press Start to continue."
+                    break
+                sm.append_log(dict(email=r["email"], company=r.get("company", ""), role=r.get("role", ""),
+                                   kind="initial" if what == "email" else "followup", subject=j["subject"],
+                                   message_id=msg["Message-ID"],
+                                   sent_at=datetime.now().isoformat(timespec="seconds")))
+                sent += 1
+                if i < total - 1:
+                    wait = random.randint(lo, hi)
+                    ui(self._progress, i + 1, total, f"✓ {sent} sent. Next in {wait}s…")
+                    if self.stop_event.wait(wait):
+                        reason = "Stopped by you."
+                        break
+        finally:
+            if server:
+                try:
+                    server.quit()
+                except Exception:
+                    pass
+            summary = f"Done: {sent} {what}(s) sent" + (f", {failed} failed (bad address)" if failed else "") + "."
+            full = summary + (" " + reason if reason else "")
+            ui(self._set_running, False)
+            ui(self._progress, sent + failed, total, full)
+            ui(self.notify, full, timeout=12,
+               severity="warning" if reason and "Stopped by you" not in reason else "information")
+
+    def action_quit(self) -> None:
+        self.stop_event.set()
+        self.exit()
 
 
 if __name__ == "__main__":

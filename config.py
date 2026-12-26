@@ -53,7 +53,13 @@ load_profile()
 # Template used when none is chosen (falls back to the first one found in templates/).
 DEFAULT_TRACK = "general"
 
-# Safety limits.
-MAX_EMAILS_PER_RUN = 20          # Gmail free accounts: stay well under ~500/day
-DELAY_SECONDS = (45, 120)        # random pause between sends, looks human, avoids spam flags
+def save_profile_merge(data: dict) -> None:
+    """Save, keeping keys the setup screen doesn't show (default_track, daily_limit, ...)."""
+    save_profile({**PROFILE, **data})
+
+
+# Safety limits (daily limit and delay can also be changed in the app's Bulk tab).
+DAILY_LIMIT = 100                # default emails per day; Gmail itself blocks you around 500/day
+GMAIL_HARD_LIMIT = 450           # the app never goes above this
+DELAY_SECONDS = (20, 45)         # random pause between bulk sends, looks human, avoids spam flags
 FOLLOWUP_AFTER_DAYS = 5          # send one follow-up if no reply after this many days
