@@ -19,7 +19,10 @@ The app opens a **setup screen**:
 It tests the Gmail login before saving. Everything is stored **only on your computer** (`profile.json`, `.env`, `assets/`), and all of these are git-ignored. Press **Ctrl+E** at any time to change them.
 
 ## Using the app
-- **Bulk** tab: paste hundreds of addresses, one per line (`email`, or `email, name, company, role`; copy-paste from Excel works too), or import a `.csv`/`.txt` file. Missing names and companies are guessed from the address (`priya.sharma@infosys.com` → Priya Sharma, Infosys). Press **Start sending**: each recruiter gets their own email with a random pause between emails, up to your **daily limit**. Whatever is left stays queued for the next day. You can **Stop** at any time.
+- **Bulk** tab: build a queue of recruiters, then send them all.
+  - **Add a recruiter** form: type the email on the first line and the optional details (name, company, role, job link, personal line) on the lines below. **Enter** moves to the next box and **Shift+Enter** adds the recruiter to the queue, ready for the next one. Enter on the last box, or the button, also adds. Name and company are guessed from the address as you type (`priya.sharma@infosys.com` → Priya Sharma, Infosys).
+  - **Or add many at once**: paste a list, one per line (`email`, or `email, name, company, role`; copying from Excel works), or import a `.csv`/`.txt` file.
+  - Press **Start sending**: each recruiter gets their own email with a random pause between emails, up to your **daily limit**. Whatever is left stays queued for the next day. **Stop** works at any time.
 - **Compose** tab: type the recruiter's email, name, company and role. Optionally add the job link and one personal line about the company (this raises reply rates a lot). The preview updates live and you can edit it before sending. Press **Ctrl+S** to send.
 - **Sent** tab: history. Mark a recruiter *replied* or *rejected* to stop follow-ups.
 - **Follow-ups** tab: who is due a follow-up (5 days after the first email) and a button to send them all.

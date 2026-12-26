@@ -288,12 +288,30 @@ class MailerApp(App):
     .bar { height: auto; padding: 1 0 0 0; }
     .bar Button { margin-right: 1; }
     .hint { color: $text-muted; padding: 1 0 0 0; }
-    #bulk-top { height: 12; }
-    #paste { width: 1fr; height: 100%; }
-    #bulk-side { width: 46; padding: 0 0 0 1; }
-    #bulk-side Input, #bulk-side Select { margin-bottom: 1; }
-    #bulk-side Button { width: 100%; margin-bottom: 1; }
-    #queue-table { height: 1fr; }
+    #bulk-scroll { height: 1fr; }
+    #bulk-top { height: auto; }
+    #quick-add { width: 1fr; height: auto; border: round $success; border-title-color: $success;
+                 padding: 0 1; }
+    #quick-add Input { border-title-color: $text-muted; }
+    #quick-add Input:focus { border-title-color: $accent; }
+    #quick-add .pair { height: auto; }
+    #quick-add .pair Input { width: 1fr; }
+    #qa-bottom { height: auto; }
+    #qa-hint { width: 1fr; color: $text-muted; padding: 1 0 0 0; }
+    #qa-add { margin-top: 0; }
+    #bulk-side { width: 50; height: auto; border: round $primary; border-title-color: $primary;
+                 padding: 0 1; margin-left: 1; }
+    #paste { height: 5; }
+    .paste-hint { color: $text-muted; }
+    #defaults-row { height: auto; }
+    #defaults-row Select { width: 1fr; margin-top: 0; }
+    #defaults-row Input { width: 1fr; }
+    #bulk-side Button { width: 100%; }
+
+    #file-row { height: auto; }
+    #file-row Input { width: 1fr; }
+    #file-row Button { width: auto; min-width: 10; }
+    #queue-table { height: auto; min-height: 6; max-height: 20; margin-top: 1; }
     #bulk-controls { height: auto; padding-top: 1; }
     #bulk-controls Input { width: 12; }
     #bulk-controls Label { padding: 1 1 0 1; }
@@ -322,7 +340,9 @@ class MailerApp(App):
         Binding("ctrl+n", "clear", "New recruiter", priority=True),
         Binding("ctrl+e", "settings", "Settings", priority=True),
         Binding("ctrl+q", "quit", "Quit", priority=True),
+        Binding("shift+enter", "quick_add", "Add to queue", show=False, priority=True),
     ]
+    QA_ORDER = ["qa-email", "qa-name", "qa-company", "qa-role", "qa-job", "qa-line"]
 
     def __init__(self):
         super().__init__()
@@ -369,31 +389,48 @@ class MailerApp(App):
                                      id="attach")
                         yield Static("", id="warn")
             with TabPane("📨  Bulk", id="tab-bulk"):
+              with VerticalScroll(id="bulk-scroll"):
                 with Horizontal(id="bulk-top"):
-                    yield TextArea(id="paste")
-                    with Vertical(id="bulk-side"):
-                        yield Input(placeholder="Role for all (default: Software Developer)", id="bulk-role")
-                        yield Select([(t.capitalize(), t) for t in tracks()], value=sm.default_track(),
-                                     allow_blank=False, id="bulk-track")
-                        yield Button("Add pasted emails to queue", variant="primary", id="bulk-add")
-                        yield Input(placeholder="or a .csv / .txt file path", id="bulk-file")
-                        yield Button("Import file", id="bulk-import")
-                yield Static("Paste one per line:  email   or   email, name, company, role   "
-                             "(copy-paste from Excel works too). Company and name are guessed from the "
-                             "address if missing.", classes="hint")
+                    with Vertical(id="quick-add") as qa:
+                        qa.border_title = "Add a recruiter"
+                        yield self._qa_input("qa-email", "Email *", "recruiter@company.com")
+                        with Horizontal(classes="pair"):
+                            yield self._qa_input("qa-name", "Name", "guessed from email")
+                            yield self._qa_input("qa-company", "Company", "guessed from email")
+                        with Horizontal(classes="pair"):
+                            yield self._qa_input("qa-role", "Role", "Software Developer")
+                            yield self._qa_input("qa-job", "Job link", "https://...")
+                        yield self._qa_input("qa-line", "Personal line (optional)",
+                                             "e.g. I've followed your team's work on ...")
+                        with Horizontal(id="qa-bottom"):
+                            yield Static("[b]Enter[/b] = next box   [b]Shift+Enter[/b] = add", id="qa-hint")
+                            yield Button("＋ Add to queue", variant="success", id="qa-add")
+                    with Vertical(id="bulk-side") as side:
+                        side.border_title = "Or add many at once"
+                        yield Static("One per line: [b]email[/b]  or  [b]email, name, company, role[/b]"
+                                     " (Excel copy works)", classes="paste-hint")
+                        yield TextArea(id="paste")
+                        yield Button("Add pasted list", variant="primary", id="bulk-add")
+                        with Horizontal(id="file-row"):
+                            yield Input(placeholder=".csv / .txt file path", id="bulk-file")
+                            yield Button("Import", id="bulk-import")
+                        with Horizontal(id="defaults-row"):
+                            yield Select([(f"Template: {t.capitalize()}", t) for t in tracks()],
+                                         value=sm.default_track(), allow_blank=False, id="bulk-track")
+                            yield Input(placeholder="Default role: Software Developer", id="bulk-role")
                 yield DataTable(id="queue-table", cursor_type="row", zebra_stripes=True)
-                with Horizontal(id="bulk-controls"):
-                    yield Label("Per day")
-                    yield Input(str(sm.daily_limit()), id="daily-limit", restrict=r"\d*")
-                    yield Label("Delay (s)")
-                    yield Input(config.PROFILE.get("delay") or "-".join(map(str, config.DELAY_SECONDS)),
-                                id="delay", restrict=r"[\d\-]*")
-                    yield Button("▶ Start sending", variant="success", id="bulk-start")
-                    yield Button("■ Stop", variant="error", id="bulk-stop", disabled=True)
-                    yield Button("Remove selected", id="bulk-remove")
-                    yield Button("Clear queue", id="bulk-clear")
-                yield ProgressBar(id="bulk-progress", show_eta=False)
-                yield Static("", id="bulk-status")
+              with Horizontal(id="bulk-controls"):
+                  yield Label("Per day")
+                  yield Input(str(sm.daily_limit()), id="daily-limit", restrict=r"\d*")
+                  yield Label("Delay (s)")
+                  yield Input(config.PROFILE.get("delay") or "-".join(map(str, config.DELAY_SECONDS)),
+                              id="delay", restrict=r"[\d\-]*")
+                  yield Button("▶ Start sending", variant="success", id="bulk-start")
+                  yield Button("■ Stop", variant="error", id="bulk-stop", disabled=True)
+                  yield Button("Remove selected", id="bulk-remove")
+                  yield Button("Clear queue", id="bulk-clear")
+              yield ProgressBar(id="bulk-progress", show_eta=False)
+              yield Static("", id="bulk-status")
             with TabPane("📜  Sent", id="tab-sent"):
                 yield DataTable(id="sent-table", cursor_type="row", zebra_stripes=True)
                 with Horizontal(classes="bar"):
@@ -420,7 +457,6 @@ class MailerApp(App):
         ft.add_columns("First sent", "Email", "Company", "Role", "Days ago")
         qt = self.query_one("#queue-table", DataTable)
         qt.add_columns("Email", "Name", "Company", "Role", "Template")
-        self.query_one("#paste", TextArea).border_title = "Paste recruiters here"
         self.refresh_tables()
         self.regenerate()
         self.query_one("#email", Input).focus()
@@ -429,9 +465,70 @@ class MailerApp(App):
 
     def check_action(self, action: str, parameters) -> bool | None:
         # Main-screen shortcuts are disabled while setup or a dialog is open.
-        if action in ("send", "clear", "regenerate", "settings") and len(self.screen_stack) > 1:
+        if action in ("send", "clear", "regenerate", "settings", "quick_add") and len(self.screen_stack) > 1:
             return False
+        if action == "quick_add":
+            f = self.focused
+            return bool(f and f.id in self.QA_ORDER)
         return True
+
+    # ---------- quick add (Bulk tab) ----------
+    @staticmethod
+    def _qa_input(id_: str, title: str, placeholder: str) -> Input:
+        box = Input(placeholder=placeholder, id=id_)
+        box.border_title = title
+        return box
+
+    @on(Input.Submitted)
+    def qa_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id not in self.QA_ORDER:
+            return
+        i = self.QA_ORDER.index(event.input.id)
+        if i == len(self.QA_ORDER) - 1:
+            self.action_quick_add()
+        else:
+            self.query_one(f"#{self.QA_ORDER[i + 1]}", Input).focus()
+
+    @on(Input.Changed, "#qa-email")
+    def qa_guess(self, event: Input.Changed) -> None:
+        email = event.value.strip()
+        name, company = (sm.name_from_email(email), sm.company_from_email(email)) if "@" in email else ("", "")
+        self.query_one("#qa-name", Input).placeholder = f"guess: {name}" if name else "e.g. Priya Sharma"
+        self.query_one("#qa-company", Input).placeholder = f"guess: {company}" if company else "e.g. Infosys"
+        role = self.query_one("#bulk-role", Input).value.strip() or "Software Developer"
+        self.query_one("#qa-role", Input).placeholder = role
+
+    @on(Button.Pressed, "#qa-add")
+    def qa_button(self) -> None:
+        self.action_quick_add()
+
+    def action_quick_add(self) -> None:
+        v = {k: self.query_one(f"#{k}", Input).value.strip() for k in self.QA_ORDER}
+        email = v["qa-email"]
+        if not sm.EMAIL_RE.match(email):
+            self.notify("Enter a valid email address first.", severity="error")
+            self.query_one("#qa-email", Input).focus()
+            return
+        row = {
+            "email": email,
+            "name": v["qa-name"] or sm.name_from_email(email),
+            "company": v["qa-company"] or sm.company_from_email(email),
+            "role": v["qa-role"] or self.query_one("#bulk-role", Input).value.strip() or "Software Developer",
+            "job_link": v["qa-job"],
+            "custom_line": v["qa-line"],
+            "track": self.query_one("#bulk-track", Select).value,
+        }
+        added, _ = add_recruiters([row])
+        if not added:
+            self.notify(f"{email} is already in your queue or was already emailed.", severity="warning")
+            return
+        self.refresh_tables()
+        for k in self.QA_ORDER:
+            self.query_one(f"#{k}", Input).value = ""
+        self.query_one("#qa-email", Input).focus()
+        who = row["name"] or email
+        self.notify(f"✓ Added {who}" + (f" ({row['company']})" if row["company"] else "")
+                    + f". {len(self.pending)} in queue.", timeout=4)
 
     def action_settings(self) -> None:
         if not isinstance(self.screen, SetupScreen):
@@ -477,7 +574,8 @@ class MailerApp(App):
     @on(Input.Changed)
     @on(Select.Changed, "#track")
     def form_changed(self, event) -> None:
-        if getattr(event, "input", None) is not None and event.input.id == "subject":
+        inp = getattr(event, "input", None)
+        if inp is not None and inp.id not in ("email", "name", "company", "role", "job_link", "custom_line"):
             return
         if self.body_edited:
             self.check_duplicate()
